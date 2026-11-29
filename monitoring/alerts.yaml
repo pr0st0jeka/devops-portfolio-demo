@@ -1,0 +1,46 @@
+# Example Prometheus alerting rules.
+# The db_connection_pool alerts below are modeled on a real production incident:
+# a Friday-evening outage caused by connection pool exhaustion after a bad release.
+# These rules are designed to catch that class of problem before it takes down prod.
+
+groups:
+  - name: application-health
+    rules:
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate on {{ $labels.service }}"
+          description: "Error rate is above 5% for the last 5 minutes."
+
+      - alert: PodCrashLooping
+        expr: rate(kube_pod_container_status_restarts_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pod {{ $labels.pod }} is restarting frequently"
+
+  - name: database-connections
+    rules:
+      # This is the specific check that would have caught the Friday outage
+      # earlier: alert well before the pool is actually exhausted.
+      - alert: DBConnectionPoolNearLimit
+        expr: pg_stat_activity_count / pg_settings_max_connections > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database connection pool at {{ $value | humanizePercentage }} of max"
+          description: "Consider investigating query patterns or scaling the pool before it saturates."
+
+      - alert: DBConnectionPoolExhausted
+        expr: pg_stat_activity_count / pg_settings_max_connections > 0.95
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Database connection pool nearly exhausted"
+          description: "Immediate action required — this preceded a full outage in a past incident."
